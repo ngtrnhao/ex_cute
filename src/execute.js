@@ -6,10 +6,22 @@ const { getLanguageConfig } = require("./config");
 
 const executeCode = (code, language) => {
   return new Promise((resolve, reject) => {
+    let finished = false;
+    const safeResolve = (value) => { 
+      if (finished) return; 
+      resolve(value);
+    }
+    const safeReject = (err) => { 
+      if (finished) return; 
+      finished = true; 
+      reject(err);
+    }
     const langConfig = getLanguageConfig(language);
     const jobId = uuidv4();
+    const tempDir = process.env.EXECUTE_TEMP_DIR || path.join(__dirname, "../temp");
+    fs.mkdirSync(tempDir, {recursive: true});
     const filename = `${jobId}.${langConfig.extension}`;
-    const filepath = path.join(__dirname, "../temp", filename);
+    const filepath = path.join(tempDir, filename);
 
     fs.writeFileSync(filepath, code);
     console.log(`[${jobId}] File created: ${filepath}`);
@@ -19,6 +31,9 @@ const executeCode = (code, language) => {
 
     let output = "";
     let errorOutput = "";
+    let timeoutId = null;
+
+    if (timeoutId) clearTimeout(timeoutId);
 
     childProcess.stdout.on("data", (data) => {
       output += data.toString();
@@ -41,18 +56,17 @@ const executeCode = (code, language) => {
       }
 
       if (code !== 0) {
-        reject(new Error(errorOutput || "Unknown error occurred"));
+        safeReject(new Error(errorOutput || "Unknown error occurred"));
       } else {
-        resolve(output);
+        safeResolve(output);
       }
     });
 
     if (langConfig.timeout) {
-      setTimeout(() => {
-        if (!childProcess.killed) {
-          childProcess.kill();
-          reject(new Error(`Execution timeout after ${langConfig.timeout}ms`));
-        }
+      timeoutId = setTimeout(() => {
+        if (finished) return;
+        if(!childProcess.killed) childProcess.kill();
+        safeReject(new Error(`Execution timeout after ${langConfig.timeout}ms`))
       }, langConfig.timeout);
     }
   });
